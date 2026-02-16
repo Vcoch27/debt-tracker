@@ -1,11 +1,13 @@
 'use client';
 
-import { use, useCallback, useEffect, useMemo, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { calculateBalance } from '@/lib/balance';
 import { settleDebts } from '@/lib/settlement';
 import { toVnd, formatVnd } from '@/lib/money';
 import type { Player, Transaction } from '@/types';
+
+const POLL_INTERVAL = 3000; // 3 seconds
 
 type SessionData = {
   id: string;
@@ -35,24 +37,63 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const [amountK, setAmountK] = useState('');
   const [error, setError] = useState('');
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [lastSync, setLastSync] = useState<Date | null>(null);
+
+  // Ref to track if tab is visible (pause polling when hidden)
+  const visibleRef = useRef(true);
 
   // Load session
-  useEffect(() => {
+  const loadSession = useCallback(() => {
     safeFetch<SessionData>(`/api/sessions/${sessionId}`).then((data) => {
-      if (data) setSession(data);
+      if (data) {
+        setSession(data);
+        setLastSync(new Date());
+      }
     });
   }, [sessionId]);
+
+  useEffect(() => {
+    loadSession();
+  }, [loadSession]);
 
   // Load transactions
   const loadTransactions = useCallback(() => {
     safeFetch<Transaction[]>(`/api/sessions/${sessionId}/transactions`).then((data) => {
-      if (data) setTransactions(data);
+      if (data) {
+        setTransactions(data);
+        setLastSync(new Date());
+      }
     });
   }, [sessionId]);
 
   useEffect(() => {
     loadTransactions();
   }, [loadTransactions]);
+
+  // Real-time polling: auto-refresh every POLL_INTERVAL
+  useEffect(() => {
+    // Pause polling when tab is hidden to save bandwidth
+    const handleVisibility = () => {
+      visibleRef.current = document.visibilityState === 'visible';
+      // Immediately sync when tab becomes visible again
+      if (visibleRef.current) {
+        loadSession();
+        loadTransactions();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    const interval = setInterval(() => {
+      if (!visibleRef.current) return;
+      loadSession();
+      loadTransactions();
+    }, POLL_INTERVAL);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loadSession, loadTransactions]);
 
   // Balance
   const balance = useMemo(() => {
@@ -140,8 +181,12 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
             </span>
           )}
           {!isEnded && (
-            <span className="shrink-0 rounded-lg bg-emerald-600/20 px-2.5 py-1 text-xs text-emerald-400">
-              Đang chơi
+            <span className="shrink-0 flex items-center gap-1.5 rounded-lg bg-emerald-600/20 px-2.5 py-1 text-xs text-emerald-400">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              </span>
+              Live
             </span>
           )}
         </div>
